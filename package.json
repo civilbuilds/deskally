@@ -1,7 +1,7 @@
 {
   "name": "opensky",
   "productName": "DeskAlly",
-  "version": "0.9.17",
+  "version": "0.1.0-beta.8",
   "private": true,
   "description": "DeskAlly — Control your desktop by voice or text (Originally forked from Opensky)",
   "author": "civilbuilds",
