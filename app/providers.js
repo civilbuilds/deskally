@@ -1,0 +1,498 @@
+const { languageCode } = require("./languages");
+const { localModel, studioId } = require("./local-services");
+const { normalizeBaseUrl } = require("./gateway-url");
+// “clicks” is from earlier versions. Settings no longer offers it.
+const reviewModes = ["matters", "all", "never"];
+// Earlier versions also had “clicks”, or saved no answer at all. Both ask only
+// when it matters, like a new setup.
+const reviewLevel = (config) =>
+  reviewModes.includes(config.reviewMode) ? config.reviewMode : "matters";
+// 0.8.0 saved “all” for everyone, so it doesn't show what somebody wants. Move
+// it once. `asksLess` is false until the bar has said so, and true after that or
+// after any choice in Settings, which then stays.
+const askLess = (config) =>
+  config.reviewMode === "all" && config.asksLess === undefined
+    ? { ...config, reviewMode: "matters", asksLess: false }
+    : config;
+// Opening the bar starts listening, unless someone turned that off. A live
+// conversation sends sound and the screen away, so there it waits for a yes.
+const listensOnOpen = (config, { voiceHere, direct }) =>
+  config.voice !== false && (config.autoListen ?? (voiceHere && !direct));
+const names = {
+  openai: "OpenAI",
+  google: "Google",
+  api: "OpenAI",
+  vercel: "Vercel AI Gateway",
+  deepseek: "DeepSeek",
+  custom: "OpenAI-compatible API",
+  openrouter: "OpenRouter",
+  trustedrouter: "TrustedRouter",
+  routerlive: "OpenRouter",
+  gemini: "Google",
+  xai: "xAI",
+  nvidia: "NVIDIA NIM",
+};
+// Two ways to use one service share its key.
+const slots = {
+  openai: "secret",
+  google: "geminiSecret",
+  api: "secret",
+  vercel: "gatewaySecret",
+  deepseek: "deepseekSecret",
+  custom: "customSecret",
+  openrouter: "routerSecret",
+  trustedrouter: "trustedRouterSecret",
+  routerlive: "routerSecret",
+  gemini: "geminiSecret",
+  xai: "xaiSecret",
+  nvidia: "nvidiaSecret",
+};
+const variables = {
+  openai: "OPENAI_API_KEY",
+  google: "GEMINI_API_KEY",
+  api: "OPENAI_API_KEY",
+  vercel: "AI_GATEWAY_API_KEY",
+  deepseek: "DEEPSEEK_API_KEY",
+  custom: "OPENSKY_CUSTOM_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+  trustedrouter: "TRUSTEDROUTER_API_KEY",
+  routerlive: "OPENROUTER_API_KEY",
+  gemini: "GEMINI_API_KEY",
+  xai: "XAI_API_KEY",
+  nvidia: "NVIDIA_API_KEY",
+};
+// Read only the provider settings we use. Keep credentials out of the
+// environment inherited by helpers, browsers and other apps we start.
+function takeProviderEnvironment(env) {
+  const settings = Object.create(null);
+  const names = new Set(Object.values(variables));
+  for (const name of [...names, "OPENSKY_CUSTOM_BASE_URL", "OPENSKY_MODEL"]) {
+    if (env[name] !== undefined) settings[name] = env[name];
+  }
+  // Windows names are case-insensitive. A spread copy of process.env isn't.
+  for (const name of Object.keys(env)) {
+    if (names.has(name.toUpperCase()) || /_API_KEY$/i.test(name))
+      delete env[name];
+  }
+  return settings;
+}
+const liveModels = {
+  gemini: ["gemini-4-live", "gemini-3.8-live"],
+  routerlive: ["google/gemini-3.8-live"],
+};
+// Button names make Gemini Live click worse. Where several buttons share a
+// name, it often picks the wrong one. MiniCPM can't click at all.
+const sharesNames = (id) => id !== "gemini" && id !== "minicpm";
+const defaults = {
+  openai: "gpt-6.1-terra",
+  google: "gemini-4-neon",
+  api: "gpt-realtime-2.1",
+  vercel: "openai/gpt-6.1-terra",
+  deepseek: "deepseek-flash",
+  custom: "",
+  openrouter: "openai/gpt-6.1-terra",
+  trustedrouter: "anthropic/claude-haiku-5.5",
+  xai: "grok-2-vision-1212",
+  nvidia: "nvidia/llama-3.1-nemotron-nano-vl-8b-v1",
+  gemini: liveModels.gemini[0],
+  routerlive: liveModels.routerlive[0],
+  here: "qwen3-vl-2b",
+  ollama: "qwen3-vl:2b-instruct",
+  studio: "",
+  minicpm: "MiniCPM-o 4.5",
+  chatgpt: "",
+};
+
+// Live and text models on the same service share one encrypted credential.
+// Keep the old slot names for importing preferences and environment precedence.
+const serviceId = (id) =>
+  ({ gemini: "google", api: "openai", routerlive: "openrouter" })[id] ?? id;
+function encryptedKey(config, id) {
+  return config.apiKeysByProvider?.[serviceId(id)] ?? config[slots[id]];
+}
+async function encryptKey(storage, id, text) {
+  if (
+    !(await storage.isAsyncEncryptionAvailable()) ||
+    storage.getSelectedStorageBackend?.() === "basic_text"
+  )
+    throw Error(
+      id === "custom"
+        ? "Unlock the system key store or set both OPENSKY_CUSTOM_BASE_URL and OPENSKY_CUSTOM_API_KEY."
+        : "Unlock the system key store or set " + variables[id] + ".",
+    );
+  try {
+    return (await storage.encryptStringAsync(text)).toString("base64");
+  } catch {
+    throw Error("Could not encrypt the API key. Unlock the system key store.");
+  }
+}
+async function migrateKeys(config, storage) {
+  const next = { ...config };
+  const keys = { ...config.apiKeysByProvider };
+  let changed = false;
+  for (const [id, slot] of Object.entries(slots)) {
+    if (!Object.hasOwn(next, slot)) continue;
+    if (next[slot]) keys[serviceId(id)] ??= next[slot];
+    delete next[slot];
+    changed = true;
+  }
+  if (Object.hasOwn(next, "apiKey")) {
+    const { provider: id, apiKey } = next;
+    if (apiKey) {
+      if (!Object.hasOwn(slots, id))
+        throw Error("Cannot identify the saved key's service.");
+      const owner = serviceId(id);
+      if (!keys[owner]) {
+        // Older installs used a serialized Buffer, base64 ciphertext, or a
+        // literal provider token. Never send failed ciphertext to a provider.
+        if (apiKey.type === "Buffer" && Array.isArray(apiKey.data))
+          keys[owner] = Buffer.from(apiKey.data).toString("base64");
+        else if (typeof apiKey === "string") {
+          const bytes = Buffer.from(apiKey, "base64");
+          if (
+            bytes.toString("base64") === apiKey &&
+            !/^(AIza|AQ\.|sk-|nvapi-|xai-|vck[_-])/.test(apiKey)
+          ) {
+            const { result, shouldReEncrypt } =
+              await storage.decryptStringAsync(bytes);
+            keys[owner] = shouldReEncrypt
+              ? await encryptKey(storage, id, result)
+              : apiKey;
+          } else {
+            const text =
+              id === "custom"
+                ? normalizeBaseUrl(next.customBaseUrl) + "\n" + apiKey
+                : apiKey;
+            keys[owner] = await encryptKey(storage, id, text);
+          }
+        } else throw Error("Unsupported saved credential format.");
+      }
+    }
+    delete next.apiKey;
+    changed = true;
+  }
+  if (!changed) return config;
+  next.apiKeysByProvider = keys;
+  return next;
+}
+
+// Keep existing fallback priority so adding another key does not reroute requests.
+function availableKey(config, env = process.env) {
+  return [
+    "gemini",
+    "api",
+    "openrouter",
+    "vercel",
+    "deepseek",
+    "trustedrouter",
+    "xai",
+    "nvidia",
+  ].find((id) => env[variables[id]] || encryptedKey(config, id));
+}
+function modelSettings(config, env = process.env) {
+  return {
+    ...defaults,
+    ollama: config.model || defaults.ollama,
+    api: env.OPENSKY_MODEL || defaults.api,
+    ...config.models,
+  };
+}
+// A custom key only applies to its configured root, including any tenant path.
+function customEnvRoot(env) {
+  if (!env.OPENSKY_CUSTOM_API_KEY || !env.OPENSKY_CUSTOM_BASE_URL) return "";
+  try {
+    return normalizeBaseUrl(env.OPENSKY_CUSTOM_BASE_URL);
+  } catch {
+    return "";
+  }
+}
+// A key set on the computer comes before a saved one, unless somebody entered
+// theirs while it was set. Two ways to use one service still share that choice.
+function activeVariable(id, config, env) {
+  if (
+    id === "custom" &&
+    (!config.customBaseUrl || config.customBaseUrl !== customEnvRoot(env))
+  )
+    return null;
+  const slot = slots[id];
+  if (encryptedKey(config, id) && config.enteredKeys?.includes(slot))
+    return null;
+  return env[variables[id]] ? variables[id] : null;
+}
+// Without the saved key, the one set on the computer counts again.
+function forgetKey(config, slot) {
+  const id = Object.keys(slots).find((name) => slots[name] === slot);
+  if (!id) return config;
+  const { [slot]: _, enteredKeys = [], ...next } = config;
+  next.apiKeysByProvider = { ...config.apiKeysByProvider };
+  delete next.apiKeysByProvider[serviceId(id)];
+  if (serviceId(config.provider) === serviceId(id)) delete next.apiKey;
+  const rest = enteredKeys.filter((name) => name !== slot);
+  return rest.length ? { ...next, enteredKeys: rest } : next;
+}
+function credentials(config, env = process.env) {
+  const result = Object.fromEntries(
+    Object.keys(slots).map((id) => [
+      id,
+      {
+        saved: Boolean(encryptedKey(config, id)),
+        env: activeVariable(id, config, env),
+      },
+    ]),
+  );
+  result.custom.envBaseUrl = customEnvRoot(env);
+  return result;
+}
+async function readKey(id, config, storage, env = process.env, rotate) {
+  if (!Object.hasOwn(slots, id)) return null;
+  const variable = activeVariable(id, config, env);
+  if (variable) return env[variable];
+  const value = encryptedKey(config, id);
+  if (!value) return "";
+  let decrypted;
+  try {
+    decrypted = await storage.decryptStringAsync(Buffer.from(value, "base64"));
+  } catch {
+    throw Error("Could not unlock the saved API key.");
+  }
+  const { result: secret, shouldReEncrypt } = decrypted;
+  if (shouldReEncrypt) {
+    const replacement = await encryptKey(storage, id, secret);
+    if (rotate) await rotate(serviceId(id), value, replacement);
+    else if (encryptedKey(config, id) === value) {
+      config.apiKeysByProvider = {
+        ...config.apiKeysByProvider,
+        [serviceId(id)]: replacement,
+      };
+      delete config[slots[id]];
+    }
+  }
+  if (id !== "custom") return secret;
+  // Also check at use time in case the preferences file was edited directly.
+  const prefix = config.customBaseUrl + "\n";
+  return secret.startsWith(prefix) ? secret.slice(prefix.length) : "";
+}
+
+function validModel(id, model) {
+  if (typeof model !== "string") return false;
+  if (id === "studio") return studioId(model);
+  if (id === "minicpm" || id === "here") return model === defaults[id];
+  // A custom ID is sent as a JSON string. Gateways can use names like @org/model+vision.
+  if (id === "custom")
+    return !!model.trim() && /^[^\p{Cc}]{1,256}$/u.test(model);
+  return /^[~a-zA-Z0-9._:/-]{1,160}$/.test(model);
+}
+async function saveConfig(config, prefs, storage, env = process.env) {
+  config = await migrateKeys(config, storage);
+  const { provider: id, model, key, remove } = prefs;
+  if (!Object.hasOwn(defaults, id)) throw Error("Unknown connection.");
+  if (!validModel(id, model)) throw Error("Choose a model first.");
+  if (id === "ollama" && !localModel(model))
+    throw Error("Use a locally installed model.");
+  if (liveModels[id] && !liveModels[id].includes(model))
+    throw Error("Select a supported Gemini Live model.");
+  // Settings resubmits the previous approval level on every save. A new
+  // connection or custom API root must not inherit it silently.
+  const customRoot = id === "custom" ? normalizeBaseUrl(prefs.baseUrl) : null;
+  const connectionChanged =
+    !!config.provider &&
+    (id !== config.provider ||
+      (id === "custom" && customRoot !== config.customBaseUrl));
+  let next = {
+    ...config,
+    provider: id,
+    models: { ...config.models, [id]: model },
+    slow: !!prefs.slow,
+    reviewMode: reviewModes.includes(prefs.reviewMode)
+      ? prefs.reviewMode
+      : reviewLevel(config),
+    shareControls: sharesNames(id) && prefs.shareControls === true,
+    localVoice:
+      id === "chatgpt" && typeof prefs.localVoice === "boolean"
+        ? prefs.localVoice
+        : !!config.localVoice,
+    speed:
+      id === "chatgpt"
+        ? ["priority", "ultrafast"].includes(prefs.speed)
+          ? prefs.speed
+          : ""
+        : config.speed,
+    language: languageCode(prefs.language ?? config.language),
+    preferences: prefs.preferences.slice(0, 3000),
+    onboarded: true,
+    autoListen:
+      typeof prefs.autoListen === "boolean"
+        ? prefs.autoListen
+        : config.autoListen,
+    takeoverMode:
+      typeof prefs.takeoverMode === "boolean"
+        ? prefs.takeoverMode
+        : (config.takeoverMode ?? true),
+    backgroundPointer:
+      typeof prefs.backgroundPointer === "boolean"
+        ? prefs.backgroundPointer
+        : (config.backgroundPointer ?? false),
+    speakReplies:
+      typeof prefs.speakReplies === "boolean"
+        ? prefs.speakReplies
+        : (config.speakReplies ?? true),
+    pushToTalk:
+      typeof prefs.pushToTalk === "boolean"
+        ? prefs.pushToTalk
+        : (config.pushToTalk ?? false),
+    ttsGraceMs: Number.isFinite(Number(prefs.ttsGraceMs))
+      ? Math.max(0, Number(prefs.ttsGraceMs))
+      : (config.ttsGraceMs ?? 350),
+    hud:
+      prefs.hud && typeof prefs.hud === "object"
+        ? { ...(config.hud || {}), ...prefs.hud }
+        : (config.hud ?? null),
+  };
+  if (connectionChanged && next.reviewMode === "never")
+    next.reviewMode = "matters";
+  if (id === "custom") {
+    next.customBaseUrl = customRoot;
+    if (config.customBaseUrl !== next.customBaseUrl) {
+      next = forgetKey(next, slots.custom);
+      if (config.customBaseUrl) next.shareControls = false;
+      if (config.customBaseUrl) next.autoListen = false;
+    }
+  }
+  if (slots[id]) {
+    const slot = slots[id];
+    if (remove) next = forgetKey(next, slot);
+    if (key) {
+      // Someone who enters a key wants that one, whatever is set already.
+      const replaces = activeVariable(id, next, env);
+      if (
+        id !== "trustedrouter" &&
+        id !== "custom" &&
+        key.startsWith("sk-tr-v1-")
+      )
+        throw Error("Choose TrustedRouter for this key.");
+      if (id !== "vercel" && id !== "custom" && /^vck[_-]/.test(key))
+        throw Error("Choose Vercel AI Gateway for this key.");
+      if (id === "vercel" && /^(sk-|AIza|AQ\.|vcp_)/.test(key))
+        throw Error("Use a Vercel AI Gateway API key.");
+      if (
+        ["openai", "api", "deepseek", "trustedrouter"].includes(id) &&
+        key.startsWith("sk-or-")
+      )
+        throw Error("Choose OpenRouter for this key.");
+      if (
+        ["deepseek", "trustedrouter"].includes(id) &&
+        key.startsWith("sk-proj-")
+      )
+        throw Error("Choose OpenAI for this key.");
+      if (slot === "routerSecret" && !key.startsWith("sk-or-"))
+        throw Error("Use an OpenRouter key beginning with sk-or-.");
+      if (["gemini", "google"].includes(id) && key.startsWith("sk-"))
+        throw Error("Use a Gemini API key from Google AI Studio.");
+      if (id !== "xai" && id !== "custom" && key.startsWith("xai-"))
+        throw Error("Choose xAI for this key.");
+      if (id !== "nvidia" && id !== "custom" && key.startsWith("nvapi-"))
+        throw Error("Choose NVIDIA NIM for this key.");
+      if (id === "xai" && !key.startsWith("xai-"))
+        throw Error("Use an xAI API key beginning with xai-.");
+      if (id === "nvidia" && !key.startsWith("nvapi-"))
+        throw Error("Use an NVIDIA NIM API key beginning with nvapi-.");
+      if (
+        ["openai", "api", "deepseek", "trustedrouter"].includes(id) &&
+        /^(AIza|AQ\.)/.test(key)
+      )
+        throw Error("Choose Google for this key.");
+      const secret = id === "custom" ? next.customBaseUrl + "\n" + key : key;
+      next.apiKeysByProvider = {
+        ...next.apiKeysByProvider,
+        [serviceId(id)]: await encryptKey(storage, id, secret),
+      };
+      if (replaces) next.enteredKeys = [...(next.enteredKeys ?? []), slot];
+    }
+    if (
+      id !== "custom" &&
+      !env[variables[id]] &&
+      !encryptedKey(next, id) &&
+      !remove
+    )
+      throw Error("Enter your " + names[id] + " API key.");
+    if (remove && !key) next.autoListen = false;
+  }
+  if (Object.hasOwn(slots, id))
+    next.lastConnectionByProvider = {
+      ...next.lastConnectionByProvider,
+      [serviceId(id)]: id,
+    };
+  return next;
+}
+function codexModels(data) {
+  if (!Array.isArray(data)) return [];
+  return data
+    .filter(
+      (m) =>
+        validModel("chatgpt", m?.model) &&
+        hasCapability(m.inputModalities, "image") &&
+        !m.hidden,
+    )
+    .map((m) => ({
+      id: m.model,
+      audio: m.inputModalities.includes("audio"),
+      preferred: m.isDefault === true,
+      tiers: (Array.isArray(m.serviceTiers) ? m.serviceTiers : [])
+        .filter((t) => ["priority", "ultrafast"].includes(t?.id))
+        .map((t) => ({
+          id: t.id,
+          name: typeof t.name === "string" ? t.name : t.id,
+        })),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.audio) - Number(a.audio) ||
+        Number(b.preferred) - Number(a.preferred),
+    );
+}
+// One malformed catalog entry should not hide the other models. Strings also
+// have includes(), but only an array can declare individual capabilities.
+function hasCapability(list, name) {
+  return Array.isArray(list) && list.includes(name);
+}
+function routerModels(data) {
+  return data
+    .filter(
+      (m) =>
+        validModel("openrouter", m?.id) &&
+        hasCapability(m.architecture?.input_modalities, "image") &&
+        hasCapability(m.supported_parameters, "tools") &&
+        !m.id.endsWith(":batch"),
+    )
+    .map((m) => ({
+      id: m.id,
+      audio: m.architecture.input_modalities.includes("audio"),
+    }))
+    .sort(
+      (a, b) => Number(b.audio) - Number(a.audio) || a.id.localeCompare(b.id),
+    );
+}
+module.exports = {
+  migrateKeys,
+  serviceId,
+  encryptedKey,
+  takeProviderEnvironment,
+  availableKey,
+  modelSettings,
+  credentials,
+  readKey,
+  saveConfig,
+  forgetKey,
+  validModel,
+  hasCapability,
+  codexModels,
+  routerModels,
+  liveModels,
+  sharesNames,
+  defaults,
+  slots,
+  reviewModes,
+  reviewLevel,
+  askLess,
+  listensOnOpen,
+};

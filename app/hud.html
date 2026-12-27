@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'"
+    />
+    <title>DeskAlly HUD</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="hud.css" />
+  </head>
+  <body>
+    <main id="hud" class="hud surface" data-level="L0" data-state="idle">
+      <div class="hud-row">
+        <button
+          id="hud-glyph"
+          type="button"
+          class="hud-glyph"
+          data-interactive="true"
+          aria-label="Open DeskAlly"
+          title="DeskAlly · Ctrl+Space to ask"
+        >
+          <img src="../assets/tray.svg" alt="" width="20" height="20" />
+          <span id="hud-dot" class="hud-dot" aria-hidden="true"></span>
+        </button>
+
+        <div id="hud-intent-wrap" class="hud-intent-wrap" hidden>
+          <span id="hud-intent" class="hud-intent"></span>
+          <span id="hud-step" class="hud-step" hidden></span>
+        </div>
+
+        <div id="hud-badges" class="hud-badges" hidden>
+          <span id="hud-dry" class="hud-badge dry-run" hidden>DRY-RUN</span>
+          <span id="hud-offline" class="hud-badge offline" hidden>OFFLINE</span>
+        </div>
+
+        <button
+          id="hud-stop"
+          type="button"
+          class="hud-stop"
+          data-interactive="true"
+          aria-label="Stop"
+          title="Stop"
+          hidden
+        >
+          <span class="hud-stop-sq" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <section id="hud-approval" class="hud-approval" hidden>
+        <div id="hud-approval-action" class="hud-approval-action"></div>
+        <div id="hud-approval-detail" class="hud-approval-detail"></div>
+        <div class="hud-approval-actions">
+          <button
+            id="hud-deny"
+            type="button"
+            class="btn sec sm"
+            data-interactive="true"
+          >
+            Not now
+          </button>
+          <button
+            id="hud-allow"
+            type="button"
+            class="btn pri sm"
+            data-interactive="true"
+          >
+            Review
+          </button>
+        </div>
+      </section>
+    </main>
+    <div id="hud-live" class="sr" role="status"></div>
+    <script src="hud.js"></script>
+  </body>
+</html>

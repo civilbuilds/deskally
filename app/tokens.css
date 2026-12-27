@@ -1,0 +1,66 @@
+/* Generated from design/tokens.json by `npm run design`. Do not edit. */
+:root {
+  --color-text: #ffffff;
+  --color-text-2: #d8e2f2e6;
+  --color-text-3: #c2cfe6cc;
+  --color-on-light: #0a1f33;
+  --color-surface-top: #16283df2;
+  --color-surface-bottom: #0b1626fa;
+  --color-surface-solid: #122236;
+  --color-well: #060d18a6;
+  --color-line: #ffffff24;
+  --color-fill: #ffffff1a;
+  --color-fill-hover: #ffffff2e;
+  --color-primary: #ffffff;
+  --color-accent: #0e7490;
+  --color-sky: #22d3ee;
+  --color-ice: #7deffc;
+  --color-indigo: #f5a623;
+  --color-ok: #3ed598;
+  --color-warn: #ffc24d;
+  --color-stop: #ff8a80;
+  --color-shadow: #02060da6;
+  --color-glow: #22d3ee66;
+  --color-outline: #ffffff80;
+  --color-off: #5b6b82;
+  --color-key-face: #e8eef6;
+  --color-key-side: #8fa3bc;
+  --color-daylight: #fff4e0;
+  --color-on-light-2: #3d4e66;
+  --size-display: 36px;
+  --size-title: 26px;
+  --size-heading: 17px;
+  --size-lead: 16px;
+  --size-body: 15px;
+  --size-label: 14px;
+  --size-caption: 13px;
+  --size-system: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 40px;
+  --radius-window: 24px;
+  --radius-sheet: 22px;
+  --radius-card: 20px;
+  --radius-tile: 14px;
+  --radius-control: 10px;
+  --radius-small: 6px;
+  --radius-pill: 999px;
+  --motion-quick: 200ms;
+  --motion-move: 400ms;
+  --motion-arrive: 700ms;
+  --motion-climb: 1400ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.win {
+  --radius-window: 8px;
+  --radius-sheet: 12px;
+  --radius-card: 8px;
+  --radius-tile: 8px;
+  --radius-control: 6px;
+  --radius-small: 4px;
+  --radius-pill: 8px;
+}
