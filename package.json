@@ -215,7 +215,7 @@
     "sherpa-onnx-node": "^2.0.4",
     "tesseract-wasm": "0.11.0",
     "unpdf": "3.1.0",
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "license": "MIT",
   "repository": {
