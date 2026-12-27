@@ -29,10 +29,10 @@
 [Community discussions](https://github.com/civilbuilds/deskally/discussions) · [Roadmap and where to help](ROADMAP.md) · [Product guide](PRODUCT.md) · [Every screen](design/SCREENS.md) · [Contributing](CONTRIBUTING.md) · [Security and privacy](SECURITY.md) · [How decisions are made](GOVERNANCE.md)
 
 <p align="center">
-  <a href="https://civilbuilds.github.io/deskally/#demo"><img src="docs/demo/opensky.gif" width="640" alt="Asked to pull up reviews for a pink camera, Opensky opens the review and spots that it covers the white version."></a>
+  <img src="docs/demo/deskally-demo.gif" width="760" alt="DeskAlly demo: Parakeet v3 offline dictation, smooth small black cursor, Excel tab switching, and direct Word & Excel summary">
 </p>
 
-**“Can you pull up the reviews?”** I was shopping for a pink camera. Opensky found the only review and pointed out that it was for the white version. [How I recorded it](#shopping-by-voice).
+**DeskAlly in action (synthetic demo):** offline Parakeet v3 dictation self-corrects live, the small black cursor glides smoothly to switch the Excel tab via COM, and DeskAlly summarizes both open documents directly with zero popups or API keys leaked.
 
 <p align="center">
   <a href="https://github.com/civilbuilds/deskally/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/civilbuilds/deskally/actions/workflows/ci.yml/badge.svg"></a>
