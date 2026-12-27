@@ -8,7 +8,7 @@ version=${1:?Expected an Opensky version}
   exit 1
 }
 script=$(cd "$(dirname "$0")" && pwd)/check-linux-launch.js
-prefix="Opensky-$version-linux-x64"
+prefix="DeskAlly-$version-linux-x64"
 work=$(mktemp -d "$RUNNER_TEMP/Opensky launch.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cp -- "$prefix.AppImage" "$work/"
