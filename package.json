@@ -211,7 +211,7 @@
     "@xmldom/xmldom": "0.9.12",
     "electron-updater": "6.8.11",
     "fflate": "0.8.4",
-    "koffi": "^3.5.0",
+    "koffi": "^3.5.1",
     "sherpa-onnx-node": "^2.0.4",
     "tesseract-wasm": "0.11.0",
     "unpdf": "3.1.0",
