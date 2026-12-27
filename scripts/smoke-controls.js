@@ -9,8 +9,13 @@ const { translate } = require("../app/i18n");
 const { portalDisplay } = require("../app/gnome");
 
 module.exports = async function checkControls(bar, until) {
-  const hud = BrowserWindow.getAllWindows().find((w) =>
-    w.webContents.getURL().endsWith("/hud.html"),
+  let hud;
+  await until(
+    () =>
+      (hud = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().endsWith("/hud.html"),
+      )),
+    "the production HUD window",
   );
   assert(hud, "Production HUD window is required");
   const runHud = (code) => hud.webContents.executeJavaScript(code, true);
