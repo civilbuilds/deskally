@@ -28,6 +28,12 @@ and typing across windows — while you stay in control. Two cursors, one desk:
   <img src="docs/demo/deskally-demo.gif" alt="DeskAlly demo" width="720">
 </p>
 
+
+
+https://github.com/user-attachments/assets/b6fb2108-dee4-4245-8453-6edb9d8b7b14
+
+
+
 ## Why DeskAlly
 
 Most desktop agents ask you to trust a cloud model with your screen, your
